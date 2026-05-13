@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CineOpt</string>
+    <!-- Замінити на реальний Web Client ID з Firebase Console -->
+    <string name="default_web_client_id">680351973161-qcut8v1b70i2c7buj4mqg41p9q3n3sdn.apps.googleusercontent.com</string>
+</resources>

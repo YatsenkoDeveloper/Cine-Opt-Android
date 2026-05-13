@@ -1,0 +1,46 @@
+# --- Build Artifacts ---
+/build/
+**/build/
+*.apk
+*.aab
+*.dex
+*.hprof
+
+# --- Android Studio & IntelliJ IDEA ---
+# Ігноруємо специфічні файли налаштувань та кеші
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/gradle.xml
+.idea/assetWizardSettings.xml
+.idea/dictionaries
+.idea/libraries
+.idea/caches
+.idea/navEditor.xml
+.idea/deploymentTargetSelector.xml
+.idea/modules.xml
+.idea/shelf/
+.idea
+*.iml
+*.iws
+
+# --- Native Build (C/C++) ---
+.externalNativeBuild/
+.cxx/
+
+# --- Local Configuration & Secrets ---
+# Файли з локальними шляхами до SDK та ключами
+local.properties
+.gradle/
+/captures/
+*.jks
+*.keystore
+*.p12
+
+# --- OS Specific ---
+.DS_Store
+Thumbs.db
+
+# --- Miscellaneous ---
+*.log
+.navigation/
+/app/google-services.json
