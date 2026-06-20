@@ -44,3 +44,6 @@ Thumbs.db
 *.log
 .navigation/
 /app/google-services.json
+/android-code.txt
+/repomix-output.xml
+/local.properties.example

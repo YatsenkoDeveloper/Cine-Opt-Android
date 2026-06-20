@@ -1,5 +1,6 @@
 package com.cineopt.presentation.onboarding
 
+import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,14 +11,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cineopt.data.remote.dto.MovieDto
-import android.app.DatePickerDialog
-import androidx.compose.ui.platform.LocalContext
+import com.cineopt.presentation.common.PosterImage
+import com.cineopt.util.TmdbImageUrls
 import java.util.Calendar
 
+/**
+ * Онбординг: користувач оцінює мінімум 5 фільмів зі списку популярних
+ * щоб система могла побудувати початковий профіль смаків.
+ *
+ * Phase 3A: переходимо на 10-бальну шкалу. 5 зірок у UI = 2 бали кожна
+ * (тап на 1-у зірку = 2.0, тап на 5-у = 10.0). Для онбордингу пів-зірки
+ * не пропонуємо щоб не ускладнювати — це лише початкове налаштування,
+ * точність важливіша на екрані Recommendations та MovieDetail.
+ */
 @Composable
 fun RateMoviesScreen(
     onComplete: () -> Unit,
@@ -36,14 +47,14 @@ fun RateMoviesScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text  = "Оцінить кілька фільмів",
+            text  = "Оцініть кілька фільмів",
             style = MaterialTheme.typography.headlineMedium
         )
 
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text      = "Це допоможе нам зрозуміти ваші вподобання. Оцініть хоча б 5 фільмів.",
+            text      = "Це допоможе нам зрозуміти ваші вподобання. Оцініть хоча б 5 фільмів за 10-бальною шкалою.",
             style     = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color     = MaterialTheme.colorScheme.onSurfaceVariant
@@ -51,14 +62,12 @@ fun RateMoviesScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Дата народження
         BirthDatePicker(
             selectedDate = uiState.birthDate,
             onDateSelect = viewModel::setBirthDate
         )
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Прогрес
         val ratedCount = uiState.ratings.size
         LinearProgressIndicator(
             progress = (ratedCount / 10f).coerceIn(0f, 1f),
@@ -73,7 +82,7 @@ fun RateMoviesScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         when {
-            uiState.isLoading -> CircularProgressIndicator()
+            uiState.isLoading        -> CircularProgressIndicator()
             uiState.movies.isEmpty() -> Text("Завантаження фільмів...")
             else -> {
                 LazyColumn(
@@ -123,16 +132,26 @@ fun RateMoviesScreen(
 @Composable
 fun MovieRatingCard(
     movie         : MovieDto,
-    currentRating : Double?,
+    currentRating : Double?,        // у 10-бальній шкалі: 2.0, 4.0, ..., 10.0
     onRatingSelect: (Double) -> Unit
 ) {
+    // Зворотня конвертація з 10-бальної у "кількість заповнених зірок з 5"
+    val starsLit = (currentRating ?: 0.0).toInt() / 2
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier            = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment   = Alignment.Top
-            ) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                PosterImage(
+                    posterPath = movie.posterPath,
+                    movieTitle = movie.title,
+                    size       = TmdbImageUrls.PosterSize.W342,
+                    modifier   = Modifier
+                        .width(70.dp)
+                        .height(105.dp)
+                )
+
+                Spacer(modifier = Modifier.width(12.dp))
+
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text  = movie.title,
@@ -142,7 +161,7 @@ fun MovieRatingCard(
                         text  = buildString {
                             movie.releaseYear?.let { append("$it") }
                             if (movie.genres.isNotEmpty()) {
-                                append(" • ")
+                                if (isNotEmpty()) append(" • ")
                                 append(movie.genres.take(2).joinToString(", ") { it.name })
                             }
                         },
@@ -154,20 +173,25 @@ fun MovieRatingCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Зірки для оцінки: 1–5
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Зірки 1–5, при кліку зберігаємо як 2/4/6/8/10
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment     = Alignment.CenterVertically
+            ) {
                 (1..5).forEach { star ->
-                    val filled = currentRating != null && currentRating >= star
+                    val filled = star <= starsLit
                     IconButton(
-                        onClick  = { onRatingSelect(star.toDouble()) },
+                        onClick  = { onRatingSelect((star * 2).toDouble()) },
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
-                            imageVector = if (filled) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                            contentDescription = "$star зірок",
-                            tint = if (filled) MaterialTheme.colorScheme.primary
-                                   else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp)
+                            imageVector        = if (filled) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                            contentDescription = "${star * 2} з 10",
+                            tint               = if (filled)
+                                                    MaterialTheme.colorScheme.primary
+                                                 else
+                                                    MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier           = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -175,10 +199,9 @@ fun MovieRatingCard(
                 if (currentRating != null) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text     = "${currentRating.toInt()}/5",
-                        style    = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.align(Alignment.CenterVertically),
-                        color    = MaterialTheme.colorScheme.primary
+                        text  = "${currentRating.toInt()}/10",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -202,17 +225,18 @@ fun BirthDatePicker(
                 "-${day.toString().padStart(2, '0')}"
             )
         },
-        calendar.get(Calendar.YEAR) - 18,
+        calendar.get(Calendar.YEAR) - 20,
         calendar.get(Calendar.MONTH),
         calendar.get(Calendar.DAY_OF_MONTH)
-    ).apply {
-        datePicker.maxDate = System.currentTimeMillis()
-    }
+    )
 
     OutlinedButton(
         onClick  = { dialog.show() },
         modifier = Modifier.fillMaxWidth()
     ) {
-        Text(selectedDate ?: "Вкажіть дату народження")
+        Text(
+            text = selectedDate?.let { "Дата народження: $it" }
+                   ?: "Вкажіть дату народження"
+        )
     }
 }

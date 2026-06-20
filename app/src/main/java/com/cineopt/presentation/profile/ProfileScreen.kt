@@ -1,12 +1,16 @@
 package com.cineopt.presentation.profile
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarHalf
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cineopt.data.remote.dto.RatingDto
+import com.cineopt.presentation.common.ErrorBanner
+import com.cineopt.presentation.common.RatingDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,6 +49,17 @@ fun ProfileScreen(
             dismissButton    = {
                 TextButton(onClick = { showSignOutDialog = false }) { Text("Скасувати") }
             }
+        )
+    }
+
+    // Phase 3A: діалог переоцінки
+    uiState.ratingDialogFor?.let { rating ->
+        RatingDialog(
+            currentRating = rating.rating,
+            movieTitle    = rating.movieTitle,
+            onConfirm     = { newRating -> viewModel.updateRating(rating.movieId, newRating) },
+            onDismiss     = { viewModel.closeRatingDialog() },
+            onDelete      = { viewModel.deleteRating(rating.movieId) }
         )
     }
 
@@ -78,7 +95,6 @@ fun ProfileScreen(
                         contentPadding      = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Інформація про профіль
                         item {
                             Card(modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(16.dp)) {
@@ -104,11 +120,15 @@ fun ProfileScreen(
                             }
                         }
 
-                        // Список оцінених фільмів
                         item {
                             Text(
                                 text  = "Мої оцінки",
                                 style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text  = "Тапніть на оцінку, щоб переоцінити фільм",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
@@ -123,18 +143,17 @@ fun ProfileScreen(
                         } else {
                             items(uiState.ratings) { rating ->
                                 RatingCard(
-                                    rating    = rating,
-                                    onDelete  = { viewModel.deleteRating(rating.movieId) }
+                                    rating  = rating,
+                                    onClick = { viewModel.openRatingDialog(rating) }
                                 )
                             }
                         }
 
                         uiState.errorMessage?.let { error ->
                             item {
-                                Text(
-                                    text  = error,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall
+                                ErrorBanner(
+                                    message = error,
+                                    onRetry = { viewModel.refresh() }
                                 )
                             }
                         }
@@ -148,43 +167,56 @@ fun ProfileScreen(
 @Composable
 fun RatingCard(
     rating  : RatingDto,
-    onDelete: () -> Unit
+    onClick : () -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    // 10-бальна шкала перетворюється на 5-зіркову
+    val score = rating.rating / 2.0
+    val fullStars = score.toInt()
+    val hasHalf = (score - fullStars) >= 0.5
+    val emptyStars = 5 - fullStars - (if (hasHalf) 1 else 0)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
         Row(
-            modifier          = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text  = rating.movieTitle,
-                    style = MaterialTheme.typography.titleSmall
-                )
+                Text(text = rating.movieTitle, style = MaterialTheme.typography.titleSmall)
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    repeat(rating.rating.toInt()) {
+                    // 1. Повні зірки
+                    repeat(fullStars) {
+                        Icon(Icons.Default.Star, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                    }
+
+                    // 2. Справжня половинка зірки
+                    if (hasHalf) {
                         Icon(
-                            imageVector        = Icons.Default.Star,
+                            imageVector = Icons.Default.StarHalf,
                             contentDescription = null,
-                            tint               = MaterialTheme.colorScheme.primary,
-                            modifier           = Modifier.size(14.dp)
+                            tint = MaterialTheme.colorScheme.primary, // Яскравий колір, без alpha
+                            modifier = Modifier.size(16.dp)
                         )
                     }
+
+                    // 3. Порожні зірки (контури)
+                    repeat(emptyStars) {
+                        Icon(Icons.Outlined.StarBorder, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp))
+                    }
+
                     Text(
-                        text  = " ${rating.rating.toInt()}/5",
+                        text = " ${"%.1f".format(rating.rating)}/10",
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 4.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector        = Icons.Default.Delete,
-                    contentDescription = "Видалити оцінку",
-                    tint               = MaterialTheme.colorScheme.error
-                )
-            }
+            Icon(Icons.Default.Edit, "Переоцінити", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

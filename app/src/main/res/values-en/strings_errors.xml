@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="error_network">No connection to server. Check internet or network connectivity</string>
+    <string name="error_unauthorized">Session expired. Please sign in again</string>
+    <string name="error_forbidden">Insufficient permissions for this action</string>
+    <string name="error_not_found">Not found. The object may have been removed or changed</string>
+    <string name="error_bad_request">Invalid request data. Check the entered information</string>
+    <string name="error_server">Server error. Please try again later</string>
+    <string name="error_conflict">Data conflict. This record may already exist</string>
+    <string name="error_unknown">An unknown error occurred. Please try again</string>
+
+</resources>

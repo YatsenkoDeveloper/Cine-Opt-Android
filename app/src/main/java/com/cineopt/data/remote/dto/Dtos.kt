@@ -23,7 +23,8 @@ data class MovieDto(
     val popularity       : Double   = 0.0,
     val originalLanguage : String?  = null,
     val genres           : List<GenreDto> = emptyList(),
-    val posterPath       : String?  = null
+    val posterPath       : String?  = null,
+    val backdropPath     : String?  = null
 )
 
 @Serializable
@@ -32,6 +33,34 @@ data class MovieSearchResponse(
     val total   : Int,
     val page    : Int,
     val pageSize: Int
+)
+
+@Serializable
+data class MovieDetailDto(
+    val movie         : MovieDto,
+    val director      : PersonDto?         = null,
+    val cast          : List<CastMemberDto> = emptyList(),
+    val certifications: List<CertificationDto> = emptyList()
+)
+
+@Serializable
+data class PersonDto(
+    val id          : Int,
+    val name        : String,
+    val profilePath : String? = null
+)
+
+@Serializable
+data class CastMemberDto(
+    val person       : PersonDto,
+    val characterName: String? = null,
+    val castOrder    : Int     = 0
+)
+
+@Serializable
+data class CertificationDto(
+    val countryCode  : String,
+    val certification: String
 )
 
 // ── User ──────────────────────────────────────────────────────
@@ -95,16 +124,24 @@ data class RecommendationsResponse(
     val ratingsCount   : Int
 )
 
+/**
+ * Метрики якості групової агрегації (підрозділ 2.4 диплому).
+ *
+ *  - avgSat — середнє задоволення учасників [0, 1]
+ *  - minSat — мінімальне задоволення (справедливість)
+ *  - fairnessGap — різниця max-min задоволення (менше = справедливіше)
+ *
+ * Використовуються в UI для індикації "наскільки добре цей метод
+ * підходить вашій групі".
+ */
+@Serializable
+data class AggregationQualityDto(
+    val avgSat      : Double,
+    val minSat      : Double,
+    val fairnessGap : Double
+)
+
 // ── Movie Status (Phase 2) ────────────────────────────────────
-//
-// Допустимі значення `status` — підтримуються бекендом і
-// перевіряються там же:
-//   - "watchlist"         — подивитись пізніше
-//   - "skipped"           — не цікавить, не показувати
-//   - "watched_liked"     — подивлено, сподобалось
-//   - "watched_disliked"  — подивлено, не сподобалось
-//
-// На клієнті є об'єкт MovieStatusValues для уникнення magic strings.
 
 object MovieStatusValues {
     const val WATCHLIST        = "watchlist"
@@ -166,7 +203,11 @@ data class SessionDto(
     val members           : List<SessionMemberDto>,
     val results           : List<RecommendationDto>? = null,
     val createdAt         : String,
-    val expiresAt         : String
+    val expiresAt         : String,
+    val hostUserId        : String? = null,
+
+    // Phase 3B: метрики якості повертаються разом з рекомендаціями
+    val quality           : AggregationQualityDto? = null
 )
 
 @Serializable

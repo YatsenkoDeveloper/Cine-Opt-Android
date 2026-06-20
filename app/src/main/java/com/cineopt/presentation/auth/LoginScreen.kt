@@ -15,6 +15,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.tasks.Task
 
 @Composable
 fun LoginScreen(
@@ -25,7 +26,6 @@ fun LoginScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
 
-    // Лаунчер для Google Sign-In
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -84,7 +84,20 @@ fun LoginScreen(
                             .requestEmail()
                             .build()
                         val client = GoogleSignIn.getClient(context, gso)
-                        launcher.launch(client.signInIntent)
+
+                        // КЛЮЧОВЕ: signOut() перед signIn'ом примушує
+                        // Google показати account picker замість автоматичного
+                        // повернення попереднього акаунта. Це НЕ виходить з
+                        // акаунта в Android загалом — просто чистить кеш у
+                        // додатку для GoogleSignInClient.
+                        //
+                        // .addOnCompleteListener запускає sign-in після того
+                        // як signOut завершився, інакше signIn може спрацювати
+                        // ДО того як signOut'ом скинуть кеш — і тоді account
+                        // picker не з'явиться.
+                        client.signOut().addOnCompleteListener {
+                            launcher.launch(client.signInIntent)
+                        }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {

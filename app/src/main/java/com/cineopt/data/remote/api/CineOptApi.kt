@@ -25,6 +25,12 @@ interface CineOptApi {
         @Path("id") movieId: Int
     ): Response<MovieDto>
 
+    // Phase 3A: повна детальна інформація з акторами/режисером
+    @GET("movies/{id}/detail")
+    suspend fun getMovieDetail(
+        @Path("id") movieId: Int
+    ): Response<MovieDetailDto>
+
     // ── Users ─────────────────────────────────────────────────
 
     @GET("users/me")

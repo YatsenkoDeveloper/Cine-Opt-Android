@@ -5,14 +5,16 @@ import com.cineopt.BuildConfig
 import com.cineopt.data.local.TokenDataStore
 import com.cineopt.data.remote.api.CineOptApi
 import com.cineopt.data.repository.*
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.tasks.await
+import com.cineopt.util.ApiCallWrapper
+import com.cineopt.util.Environment
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -21,6 +23,16 @@ import retrofit2.Retrofit
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
+/**
+ * Об'єднаний AppModule для Phase 3A + seamless URL switching + Phase 3B локалізація.
+ *
+ * Зміни порівняно з минулою версією:
+ *   - Phase 3A: Retrofit використовує Environment.baseUrl (автоматичне
+ *     перемикання емулятор / фізичний телефон / release)
+ *   - Phase 3B: додано provideApiCallWrapper для уніфікованої обробки
+ *     помилок із локалізацією українською. Усі Repository тепер
+ *     приймають ApiCallWrapper як другий параметр.
+ */
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
@@ -53,14 +65,6 @@ object AppModule {
         }
 
         return OkHttpClient.Builder()
-            // Додаємо Firebase ID токен до кожного запиту.
-            // ВІДОМЕ ОБМЕЖЕННЯ: цей interceptor використовує runBlocking,
-            // що теоретично може заблокувати OkHttp-потік. На практиці
-            // getIdToken(false) майже миттєвий бо повертає кеш. Якщо
-            // токен прострочився — Firebase зробить внутрішній HTTP
-            // запит, що в принципі може дати таймаут. Якщо побачимо
-            // проблеми в продакшні — переробимо на Authenticator або
-            // synchronous DataStore-only read.
             .addInterceptor { chain ->
                 val token = runBlocking {
                     try {
@@ -94,20 +98,38 @@ object AppModule {
     fun provideRetrofit(
         okHttpClient: OkHttpClient,
         json        : Json
-    ): Retrofit = Retrofit.Builder()
-        .baseUrl(BuildConfig.BASE_URL + "/")
-        .client(okHttpClient)
-        .addConverterFactory(
-            json.asConverterFactory("application/json".toMediaType())
+    ): Retrofit {
+        val url = Environment.baseUrl
+        android.util.Log.i(
+            "CineOpt",
+            "Using BASE_URL = $url (emulator=${Environment.isEmulator}, " +
+            "debug=${BuildConfig.DEBUG})"
         )
-        .build()
+
+        return Retrofit.Builder()
+            .baseUrl("$url/")
+            .client(okHttpClient)
+            .addConverterFactory(
+                json.asConverterFactory("application/json".toMediaType())
+            )
+            .build()
+    }
 
     @Provides
     @Singleton
     fun provideCineOptApi(retrofit: Retrofit): CineOptApi =
         retrofit.create(CineOptApi::class.java)
 
-    // Repositories
+    // Phase 3B: ApiCallWrapper для уніфікованої обробки помилок
+    @Provides
+    @Singleton
+    fun provideApiCallWrapper(
+        @ApplicationContext context: Context,
+        json: Json
+    ): ApiCallWrapper = ApiCallWrapper(context, json)
+
+    // ── Repositories ──────────────────────────────────────────────
+
     @Provides
     @Singleton
     fun provideAuthRepository(
@@ -116,32 +138,44 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideMovieRepository(api: CineOptApi): MovieRepository =
-        MovieRepository(api)
+    fun provideMovieRepository(
+        api: CineOptApi,
+        wrapper: ApiCallWrapper
+    ): MovieRepository = MovieRepository(api, wrapper)
 
     @Provides
     @Singleton
-    fun provideRatingRepository(api: CineOptApi): RatingRepository =
-        RatingRepository(api)
+    fun provideRatingRepository(
+        api: CineOptApi,
+        wrapper: ApiCallWrapper
+    ): RatingRepository = RatingRepository(api, wrapper)
 
     @Provides
     @Singleton
-    fun provideRecommendationRepository(api: CineOptApi): RecommendationRepository =
-        RecommendationRepository(api)
+    fun provideRecommendationRepository(
+        api: CineOptApi,
+        wrapper: ApiCallWrapper
+    ): RecommendationRepository = RecommendationRepository(api, wrapper)
 
     @Provides
     @Singleton
-    fun provideSessionRepository(api: CineOptApi): SessionRepository =
-        SessionRepository(api)
+    fun provideSessionRepository(
+        api: CineOptApi,
+        wrapper: ApiCallWrapper
+    ): SessionRepository = SessionRepository(api, wrapper)
 
     @Provides
     @Singleton
-    fun provideUserRepository(api: CineOptApi): UserRepository =
-        UserRepository(api)
+    fun provideUserRepository(
+        api: CineOptApi,
+        wrapper: ApiCallWrapper
+    ): UserRepository = UserRepository(api, wrapper)
 
     // Phase 2
     @Provides
     @Singleton
-    fun provideMovieStatusRepository(api: CineOptApi): MovieStatusRepository =
-        MovieStatusRepository(api)
+    fun provideMovieStatusRepository(
+        api: CineOptApi,
+        wrapper: ApiCallWrapper
+    ): MovieStatusRepository = MovieStatusRepository(api, wrapper)
 }

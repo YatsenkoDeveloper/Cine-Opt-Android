@@ -1,21 +1,31 @@
 package com.cineopt.presentation.group
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Balance
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.cineopt.data.remote.dto.AggregationQualityDto
 import com.cineopt.data.remote.dto.RecommendationDto
 import com.cineopt.data.remote.dto.SessionMemberDto
+import com.cineopt.presentation.common.PosterImage
+import com.cineopt.util.TmdbImageUrls
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,7 +68,6 @@ fun GroupResultScreen(
                 }
 
                 uiState.isWaiting -> {
-                    // Сесія ще не готова — чекаємо другого учасника
                     Column(
                         modifier            = Modifier
                             .align(Alignment.Center)
@@ -68,7 +77,10 @@ fun GroupResultScreen(
                     ) {
                         CircularProgressIndicator()
                         Text(
-                            text      = "Очікуємо приєднання учасників...",
+                            text      = if (uiState.isHost)
+                                "Очікуємо приєднання учасників..."
+                            else
+                                "Очікуємо ще учасників...",
                             style     = MaterialTheme.typography.titleMedium,
                             textAlign = TextAlign.Center
                         )
@@ -78,19 +90,21 @@ fun GroupResultScreen(
                             color     = MaterialTheme.colorScheme.primary,
                             textAlign = TextAlign.Center
                         )
-                        Text(
-                            text      = "Поділіться кодом з другом",
-                            style     = MaterialTheme.typography.bodyMedium,
-                            color     = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
+                        if (uiState.isHost) {
+                            Text(
+                                text      = "Поділіться кодом з другом",
+                                style     = MaterialTheme.typography.bodyMedium,
+                                color     = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                         Button(onClick = { viewModel.refresh(sessionCode) }) {
                             Text("Перевірити")
                         }
                     }
                 }
 
-                uiState.errorMessage != null -> {
+                uiState.errorMessage != null && uiState.recommendations.isEmpty() -> {
                     Column(
                         modifier            = Modifier
                             .align(Alignment.Center)
@@ -115,19 +129,26 @@ fun GroupResultScreen(
                         contentPadding      = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Учасники сесії
                         item {
                             MembersCard(
                                 members           = uiState.members,
-                                aggregationMethod = uiState.aggregationMethod
+                                aggregationMethod = uiState.aggregationMethod,
+                                hostUserId        = uiState.hostUserId
                             )
                         }
 
-                        // Вибір методу агрегації (можна змінити і перерахувати)
+                        // Phase 3B: картка з метриками якості підбору
+                        uiState.quality?.let { quality ->
+                            item {
+                                QualityMetricsCard(quality = quality)
+                            }
+                        }
+
                         item {
                             AggregationMethodCard(
-                                current    = uiState.aggregationMethod,
-                                isLoading  = uiState.isRecalculating,
+                                current       = uiState.aggregationMethod,
+                                isLoading     = uiState.isRecalculating,
+                                isHost        = uiState.isHost,
                                 onRecalculate = { method ->
                                     viewModel.recalculate(sessionCode, method)
                                 }
@@ -157,7 +178,8 @@ fun GroupResultScreen(
 @Composable
 fun MembersCard(
     members           : List<SessionMemberDto>,
-    aggregationMethod : String
+    aggregationMethod : String,
+    hostUserId        : String?
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -167,12 +189,16 @@ fun MembersCard(
             )
             Spacer(modifier = Modifier.height(8.dp))
             members.forEach { member ->
+                val isHostMember = member.userId == hostUserId
                 Row(
                     modifier          = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        color    = MaterialTheme.colorScheme.primaryContainer,
+                        color    = if (isHostMember)
+                                       MaterialTheme.colorScheme.primaryContainer
+                                   else
+                                       MaterialTheme.colorScheme.secondaryContainer,
                         shape    = MaterialTheme.shapes.small,
                         modifier = Modifier.size(32.dp)
                     ) {
@@ -180,13 +206,16 @@ fun MembersCard(
                             Text(
                                 text  = member.displayName.firstOrNull()?.uppercase() ?: "?",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = if (isHostMember)
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        else
+                                            MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text  = member.displayName,
+                        text  = member.displayName + if (isHostMember) " (організатор)" else "",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -196,10 +225,138 @@ fun MembersCard(
     }
 }
 
+/**
+ * Картка з метриками якості агрегації (Phase 3B).
+ *
+ * Показує три значення:
+ *  - avgSat — середнє індивідуальне задоволення учасників (0-100%)
+ *  - minSat — мінімальне задоволення (показник справедливості)
+ *  - fairnessGap — різниця між max і min задоволенням (менше = справедливіше)
+ *
+ * Колір індикаторів змінюється залежно від значення:
+ *  - зелений: >= 0.7 (хороший підбір)
+ *  - жовтий: 0.4 - 0.7 (середній)
+ *  - червоний: < 0.4 (слабкий)
+ *
+ * Для fairnessGap логіка інверсна — менше значення це краще.
+ */
+@Composable
+fun QualityMetricsCard(quality: AggregationQualityDto) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors   = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        )
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector        = Icons.Outlined.Balance,
+                    contentDescription = null,
+                    tint               = MaterialTheme.colorScheme.primary,
+                    modifier           = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text  = "Якість підбору",
+                    style = MaterialTheme.typography.titleSmall
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier              = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceAround
+            ) {
+                MetricBox(
+                    label      = "Середнє",
+                    value      = quality.avgSat,
+                    isFairness = false,
+                    hint       = "avgSat"
+                )
+                MetricBox(
+                    label      = "Мінімум",
+                    value      = quality.minSat,
+                    isFairness = false,
+                    hint       = "minSat"
+                )
+                MetricBox(
+                    label      = "Розкид",
+                    value      = quality.fairnessGap,
+                    isFairness = true,
+                    hint       = "gap"
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text  = "Середнє — наскільки результат подобається всім, " +
+                        "Мінімум — наскільки задоволений найменш зацікавлений учасник, " +
+                        "Розкид — наскільки різно сприймають учасники (менше — справедливіше)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * Одна метрика з колірною індикацією.
+ *
+ * Для avgSat і minSat: зелений якщо >= 0.7, жовтий 0.4-0.7, червоний < 0.4
+ * Для fairnessGap: інверсно — зелений якщо <= 0.2, жовтий 0.2-0.5, червоний > 0.5
+ */
+@Composable
+private fun MetricBox(
+    label     : String,
+    value     : Double,
+    isFairness: Boolean,
+    hint      : String
+) {
+    val color = when {
+        isFairness && value <= 0.2  -> Color(0xFF2E7D32)   // green
+        isFairness && value <= 0.5  -> Color(0xFFEF6C00)   // amber
+        isFairness                  -> Color(0xFFC62828)   // red
+        value >= 0.7                -> Color(0xFF2E7D32)
+        value >= 0.4                -> Color(0xFFEF6C00)
+        else                        -> Color(0xFFC62828)
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier         = Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(color.copy(alpha = 0.15f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text       = "%.2f".format(value),
+                style      = MaterialTheme.typography.titleMedium,
+                color      = color,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text  = label,
+            style = MaterialTheme.typography.labelMedium
+        )
+        Text(
+            text  = hint,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
 @Composable
 fun AggregationMethodCard(
     current       : String,
     isLoading     : Boolean,
+    isHost        : Boolean,
     onRecalculate : (String) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -207,35 +364,39 @@ fun AggregationMethodCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
-                modifier          = Modifier.fillMaxWidth(),
+                modifier              = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment     = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text  = "Метод підбору",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text  = when (current) {
-                            "average"  -> "Середнє"
-                            "minimum"  -> "Безпечний"
-                            "maximum"  -> "Оптимістичний"
-                            "weighted" -> "Зважений"
-                            else       -> current
-                        },
+                        text  = methodLabel(current),
                         style = MaterialTheme.typography.bodyLarge
                     )
+                    if (!isHost) {
+                        Text(
+                            text  = "Лише організатор може змінити",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                TextButton(onClick = { expanded = !expanded }) {
-                    Text("Змінити")
+                if (isHost) {
+                    TextButton(onClick = { expanded = !expanded }) {
+                        Text(if (expanded) "Сховати" else "Змінити")
+                    }
                 }
             }
 
-            if (expanded) {
+            if (expanded && isHost) {
                 Spacer(modifier = Modifier.height(8.dp))
-                listOf("average", "minimum", "maximum", "weighted").forEach { method ->
+                // Phase 3B: тепер 5 методів включаючи "combined"
+                listOf("average", "minimum", "maximum", "weighted", "combined").forEach { method ->
                     Row(
                         modifier          = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -243,18 +404,14 @@ fun AggregationMethodCard(
                         RadioButton(
                             selected = current == method,
                             onClick  = {
-                                expanded = false
-                                if (method != current) onRecalculate(method)
+                                if (method != current) {
+                                    expanded = false
+                                    onRecalculate(method)
+                                }
                             }
                         )
                         Text(
-                            text  = when (method) {
-                                "average"  -> "Середнє"
-                                "minimum"  -> "Безпечний"
-                                "maximum"  -> "Оптимістичний"
-                                "weighted" -> "Зважений"
-                                else       -> method
-                            },
+                            text  = methodLabel(method),
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -265,6 +422,15 @@ fun AggregationMethodCard(
             }
         }
     }
+}
+
+private fun methodLabel(method: String): String = when (method) {
+    "average"  -> "Середнє"
+    "minimum"  -> "Безпечний"
+    "maximum"  -> "Оптимістичний"
+    "weighted" -> "Зважений"
+    "combined" -> "Комбінований (β=0.3)"
+    else       -> method
 }
 
 @Composable
@@ -279,38 +445,52 @@ fun GroupRecommendationCard(
             modifier          = Modifier.padding(14.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // Рейтинг-номер
-            Surface(
-                color    = if (rank <= 3) MaterialTheme.colorScheme.primaryContainer
-                           else MaterialTheme.colorScheme.surfaceVariant,
-                shape    = MaterialTheme.shapes.small,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text  = "#$rank",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (rank <= 3) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            PosterImage(
+                posterPath = movie.posterPath,
+                movieTitle = movie.title,
+                size       = TmdbImageUrls.PosterSize.W342,
+                modifier   = Modifier
+                    .width(70.dp)
+                    .height(105.dp)
+            )
 
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text  = movie.title,
-                    style = MaterialTheme.typography.titleMedium
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color    = if (rank <= 3) MaterialTheme.colorScheme.primaryContainer
+                                   else MaterialTheme.colorScheme.surfaceVariant,
+                        shape    = MaterialTheme.shapes.small,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text  = "$rank",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (rank <= 3) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text  = movie.title,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text  = buildString {
                         movie.releaseYear?.let { append("$it") }
                         if (movie.genres.isNotEmpty()) {
-                            append(" • ")
+                            if (isNotEmpty()) append(" • ")
                             append(movie.genres.take(2).joinToString(", ") { it.name })
                         }
-                        movie.runtime?.let { append(" • ${it}хв") }
+                        movie.runtime?.let {
+                            if (isNotEmpty()) append(" • ")
+                            append("${it}хв")
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

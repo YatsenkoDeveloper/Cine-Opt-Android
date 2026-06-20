@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cineopt.data.remote.dto.MovieStatusValues
 import com.cineopt.data.remote.dto.MovieStatusWithMovieDto
+import com.cineopt.data.remote.dto.RateMovieRequest
 import com.cineopt.data.repository.MovieStatusRepository
+import com.cineopt.data.repository.RatingRepository
 import com.cineopt.util.ApiResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
@@ -15,16 +17,17 @@ data class WatchlistUiState(
     val items           : List<MovieStatusWithMovieDto> = emptyList(),
     val isLoading       : Boolean                       = true,
     val errorMessage    : String?                       = null,
-
-    // Як і в RecommendationsViewModel — ці множини потрібні для
-    // правильної UI-поведінки при асинхронних діях над окремими картками.
     val actionInProgress: Set<Int>                      = emptySet(),
-    val hiddenIds       : Set<Int>                      = emptySet()
+    val hiddenIds       : Set<Int>                      = emptySet(),
+
+    // Phase 3A: підтримка діалогу оцінювання
+    val ratingDialogFor : MovieStatusWithMovieDto?      = null
 )
 
 @HiltViewModel
 class WatchlistViewModel @Inject constructor(
-    private val movieStatusRepository: MovieStatusRepository
+    private val movieStatusRepository: MovieStatusRepository,
+    private val ratingRepository     : RatingRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(WatchlistUiState())
@@ -62,10 +65,6 @@ class WatchlistViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Прибрати фільм з watchlist. Просто видаляє статус — рейтинг
-     * якщо був не зачіпається.
-     */
     fun removeFromWatchlist(movieId: Int) {
         if (movieId in _uiState.value.actionInProgress) return
 
@@ -100,17 +99,9 @@ class WatchlistViewModel @Inject constructor(
         }
     }
 
-    /**
-     * "Подивився, сподобалось" — конвертує запис з watchlist у
-     * watched_liked (upsert на бекенді). Рейтинг 5.0 додається
-     * автоматично через бекенд-маршрут.
-     */
     fun markAsWatchedLiked(movieId: Int) =
         changeStatus(movieId, MovieStatusValues.WATCHED_LIKED)
 
-    /**
-     * "Подивився, не сподобалось" — конвертує у watched_disliked.
-     */
     fun markAsWatchedDisliked(movieId: Int) =
         changeStatus(movieId, MovieStatusValues.WATCHED_DISLIKED)
 
@@ -124,9 +115,6 @@ class WatchlistViewModel @Inject constructor(
 
             when (val result = movieStatusRepository.setStatus(movieId, newStatus)) {
                 is ApiResult.Success -> {
-                    // Фільм залишає watchlist (статус змінився, а
-                    // ендпоінт /watchlist повертає лише записи зі
-                    // статусом watchlist) — приховуємо локально.
                     _uiState.update {
                         it.copy(
                             actionInProgress = it.actionInProgress - movieId,
@@ -147,6 +135,58 @@ class WatchlistViewModel @Inject constructor(
                         it.copy(actionInProgress = it.actionInProgress - movieId)
                     }
                 }
+            }
+        }
+    }
+
+    // ── Phase 3A: гнучке оцінювання ─────────────────────────────
+
+    fun openRatingDialog(item: MovieStatusWithMovieDto) {
+        _uiState.update { it.copy(ratingDialogFor = item) }
+    }
+
+    fun closeRatingDialog() {
+        _uiState.update { it.copy(ratingDialogFor = null) }
+    }
+
+    fun rateMovie(movieId: Int, rating: Double) {
+        if (movieId in _uiState.value.actionInProgress) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    actionInProgress = it.actionInProgress + movieId,
+                    ratingDialogFor  = null
+                )
+            }
+
+            val ratingResult = ratingRepository.rateMovie(
+                RateMovieRequest(movieId = movieId, rating = rating)
+            )
+
+            if (ratingResult is ApiResult.Error) {
+                _uiState.update {
+                    it.copy(
+                        actionInProgress = it.actionInProgress - movieId,
+                        errorMessage     = "Не вдалося зберегти: ${ratingResult.message}"
+                    )
+                }
+                return@launch
+            }
+
+            // Конвертуємо watchlist у watched_liked/watched_disliked
+            val status = if (rating >= 6.0)
+                MovieStatusValues.WATCHED_LIKED
+            else
+                MovieStatusValues.WATCHED_DISLIKED
+
+            movieStatusRepository.setStatus(movieId, status)
+
+            _uiState.update {
+                it.copy(
+                    actionInProgress = it.actionInProgress - movieId,
+                    hiddenIds        = it.hiddenIds + movieId
+                )
             }
         }
     }

@@ -5,17 +5,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 
@@ -26,10 +22,8 @@ fun GroupScreen(
     onBack         : () -> Unit,
     viewModel      : GroupViewModel = hiltViewModel()
 ) {
-    val uiState       = viewModel.uiState.collectAsState().value
-    val clipboardMgr  = LocalClipboardManager.current
+    val uiState = viewModel.uiState.collectAsState().value
 
-    // Навігація коли сесія готова
     LaunchedEffect(uiState.readySessionCode) {
         uiState.readySessionCode?.let { code ->
             onSessionReady(code)
@@ -56,55 +50,11 @@ fun GroupScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-
-            // ── Блок 1: Показати свій share code ──────────────────
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text  = "Ваш код",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier          = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text     = uiState.myShareCode ?: "—",
-                            style    = MaterialTheme.typography.displaySmall,
-                            color    = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = {
-                                uiState.myShareCode?.let { code ->
-                                    clipboardMgr.setText(AnnotatedString(code))
-                                }
-                            }
-                        ) {
-                            Icon(
-                                Icons.Default.ContentCopy,
-                                contentDescription = "Копіювати код"
-                            )
-                        }
-                    }
-                    Text(
-                        text  = "Поділіться цим кодом з другом",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            HorizontalDivider()
-
-            // ── Блок 2: Створити нову сесію ───────────────────────
             Text(
                 text  = "Створіть сесію та запросіть друга",
                 style = MaterialTheme.typography.titleMedium
             )
 
-            // Вибір методу агрегації
             Text(
                 text  = "Метод підбору:",
                 style = MaterialTheme.typography.bodyMedium
@@ -126,7 +76,6 @@ fun GroupScreen(
 
             HorizontalDivider()
 
-            // ── Блок 3: Приєднатись до існуючої сесії ─────────────
             Text(
                 text  = "Або приєднайтесь до сесії друга",
                 style = MaterialTheme.typography.titleMedium
@@ -136,7 +85,7 @@ fun GroupScreen(
                 value         = uiState.joinCode,
                 onValueChange = viewModel::updateJoinCode,
                 label         = { Text("Код сесії") },
-                placeholder   = { Text("Введіть код друга") },
+                placeholder   = { Text("Шестисимвольний код від друга") },
                 singleLine    = true,
                 modifier      = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(
@@ -156,7 +105,6 @@ fun GroupScreen(
                 Text("Приєднатись")
             }
 
-            // Індикатор завантаження
             if (uiState.isLoading) {
                 Box(
                     modifier         = Modifier.fillMaxWidth(),
@@ -174,7 +122,6 @@ fun GroupScreen(
                 }
             }
 
-            // Помилка
             uiState.errorMessage?.let { error ->
                 Text(
                     text  = error,
@@ -186,42 +133,50 @@ fun GroupScreen(
     }
 }
 
+/**
+ * Селектор методу агрегації. Phase 3B: додано 5-й метод "Комбінований"
+ * (β=0.3) як науково новий підхід — двоступенева композиція
+ * зваженого середнього з мінімумом для балансу між сумарною
+ * релевантністю та справедливістю до кожного учасника.
+ */
 @Composable
 fun AggregationMethodSelector(
     selected: String,
-    onSelect: (String) -> Unit
+    onSelect: (String) -> Unit,
+    enabled : Boolean = true
 ) {
     val methods = listOf(
-        "average"  to "Середнє — баланс між уподобаннями",
-        "minimum"  to "Безпечний — не нав'яжемо небажане",
-        "maximum"  to "Оптимістичний — максимум задоволення",
-        "weighted" to "Зважений — хто більше оцінив, той вагоміший"
+        "average"   to ("Середнє"        to "баланс між уподобаннями"),
+        "minimum"   to ("Безпечний"      to "не нав'яжемо небажане"),
+        "maximum"   to ("Оптимістичний"  to "максимум задоволення"),
+        "weighted"  to ("Зважений"       to "хто більше оцінив, той вагоміший"),
+        "combined"  to ("Комбінований"   to "оптимальний баланс (β=0.3)")
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        methods.forEach { (key, label) ->
+        methods.forEach { (key, labels) ->
+            val (title, subtitle) = labels
             Row(
                 modifier          = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 RadioButton(
                     selected = selected == key,
-                    onClick  = { onSelect(key) }
+                    onClick  = { if (enabled) onSelect(key) },
+                    enabled  = enabled
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Column {
                     Text(
-                        text  = when (key) {
-                            "average"  -> "Середнє"
-                            "minimum"  -> "Безпечний"
-                            "maximum"  -> "Оптимістичний"
-                            "weighted" -> "Зважений"
-                            else       -> key
-                        },
-                        style = MaterialTheme.typography.bodyMedium
+                        text  = title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (enabled)
+                            MaterialTheme.colorScheme.onSurface
+                        else
+                            MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text  = label.substringAfter("— "),
+                        text  = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

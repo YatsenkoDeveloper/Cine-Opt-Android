@@ -3,8 +3,10 @@ package com.cineopt.presentation.recommendations
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cineopt.data.remote.dto.MovieStatusValues
+import com.cineopt.data.remote.dto.RateMovieRequest
 import com.cineopt.data.remote.dto.RecommendationDto
 import com.cineopt.data.repository.MovieStatusRepository
+import com.cineopt.data.repository.RatingRepository
 import com.cineopt.data.repository.RecommendationRepository
 import com.cineopt.util.ApiResult
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -18,23 +20,18 @@ data class RecommendationsUiState(
     val ratingsCount    : Int                     = 0,
     val isLoading       : Boolean                 = true,
     val errorMessage    : String?                 = null,
-
-    // Phase 2: ід-и фільмів за якими зараз виконується action.
-    // Використовуються для блокування кнопок і показу прогрес-індикатора
-    // саме на тій картці.
     val actionInProgress: Set<Int>                = emptySet(),
+    val hiddenIds       : Set<Int>                = emptySet(),
 
-    // Фільми за якими дія щойно успішно виконалась — для миттєвого
-    // приховування з UI без повторного запиту до бекенду. На наступному
-    // pull-to-refresh / повторному вході у вкладку вони все одно зникнуть
-    // (бо бекенд їх не повертатиме в рекомендаціях).
-    val hiddenIds       : Set<Int>                = emptySet()
+    // Phase 3A: який фільм зараз у діалозі оцінювання (null = діалог закритий)
+    val ratingDialogFor : RecommendationDto?      = null
 )
 
 @HiltViewModel
 class RecommendationsViewModel @Inject constructor(
     private val recommendationRepository : RecommendationRepository,
-    private val movieStatusRepository    : MovieStatusRepository
+    private val movieStatusRepository    : MovieStatusRepository,
+    private val ratingRepository         : RatingRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(RecommendationsUiState())
@@ -50,7 +47,7 @@ class RecommendationsViewModel @Inject constructor(
                 it.copy(
                     isLoading    = true,
                     errorMessage = null,
-                    hiddenIds    = emptySet()   // refresh — забуваємо локальні приховування
+                    hiddenIds    = emptySet()
                 )
             }
 
@@ -78,17 +75,7 @@ class RecommendationsViewModel @Inject constructor(
         }
     }
 
-    // ── Дії над окремим фільмом ─────────────────────────────────
-    //
-    // Усі чотири action-функції роблять одне й те саме за патерном:
-    //   1. позначити фільм як "in progress" (для UI)
-    //   2. зробити запит на бекенд
-    //   3. на успіх — додати в hiddenIds (картка зникає)
-    //   4. на помилку — показати повідомлення, прибрати з in-progress
-    //
-    // Картка може зникнути одразу — і це нормально. При наступному
-    // refresh бекенд її все одно не поверне (бо вона вже не у списку
-    // рекомендацій), а до того часу UI не показує застарілий стан.
+    // ── Швидкі статус-дії (Phase 2) ─────────────────────────────
 
     fun likeMovie(movieId: Int) = runStatusAction(movieId, MovieStatusValues.WATCHED_LIKED)
 
@@ -99,7 +86,6 @@ class RecommendationsViewModel @Inject constructor(
     fun skipMovie(movieId: Int) = runStatusAction(movieId, MovieStatusValues.SKIPPED)
 
     private fun runStatusAction(movieId: Int, status: String) {
-        // Захист від подвійних кліків
         if (movieId in _uiState.value.actionInProgress) return
 
         viewModelScope.launch {
@@ -129,6 +115,71 @@ class RecommendationsViewModel @Inject constructor(
                         it.copy(actionInProgress = it.actionInProgress - movieId)
                     }
                 }
+            }
+        }
+    }
+
+    // ── Phase 3A: гнучке оцінювання ─────────────────────────────
+
+    fun openRatingDialog(rec: RecommendationDto) {
+        _uiState.update { it.copy(ratingDialogFor = rec) }
+    }
+
+    fun closeRatingDialog() {
+        _uiState.update { it.copy(ratingDialogFor = null) }
+    }
+
+    /**
+     * Зберегти кастомну оцінку. Це окрема логіка від "лайк" і "дізлайк" бо:
+     *   1. Тут довільна оцінка (4.5, 7.0, ...) а не фіксована 10.0 / 1.0
+     *   2. Не виставляємо watched_liked/watched_disliked статус — просто
+     *      рейтинг. Якщо хочемо щоб фільм зник з рекомендацій після
+     *      оцінювання, треба окремо встановити статус.
+     *
+     * Поки що поведінка: ставимо оцінку + ставимо статус "watched_liked" якщо
+     * 6.0+, або "watched_disliked" якщо 5.5-. Так фільм автоматично зникає
+     * з рекомендацій. Якщо буде треба інша логіка — змінюємо тут.
+     */
+    fun rateMovie(movieId: Int, rating: Double) {
+        if (movieId in _uiState.value.actionInProgress) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    actionInProgress = it.actionInProgress + movieId,
+                    ratingDialogFor  = null
+                )
+            }
+
+            // 1. Зберігаємо оцінку (це автоматично оновить смаковий вектор)
+            val ratingResult = ratingRepository.rateMovie(
+                RateMovieRequest(movieId = movieId, rating = rating)
+            )
+
+            if (ratingResult is ApiResult.Error) {
+                _uiState.update {
+                    it.copy(
+                        actionInProgress = it.actionInProgress - movieId,
+                        errorMessage     = "Не вдалося зберегти оцінку: ${ratingResult.message}"
+                    )
+                }
+                return@launch
+            }
+
+            // 2. Ставимо статус щоб фільм зник з рекомендацій.
+            //    Поріг 6.0 — те що IMDB вважає "вище середнього".
+            val status = if (rating >= 6.0)
+                MovieStatusValues.WATCHED_LIKED
+            else
+                MovieStatusValues.WATCHED_DISLIKED
+
+            movieStatusRepository.setStatus(movieId, status)
+
+            _uiState.update {
+                it.copy(
+                    actionInProgress = it.actionInProgress - movieId,
+                    hiddenIds        = it.hiddenIds + movieId
+                )
             }
         }
     }

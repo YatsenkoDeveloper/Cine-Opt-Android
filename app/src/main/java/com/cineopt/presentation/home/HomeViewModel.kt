@@ -32,20 +32,22 @@ class HomeViewModel @Inject constructor(
         loadData()
     }
 
-    private fun loadData() {
+    fun loadData() {
         viewModelScope.launch {
             // Завантажуємо share code з локального сховища
             val shareCode = tokenDataStore.getShareCode()
-            _uiState.update { it.copy(shareCode = shareCode) }
+
+            // ВИПРАВЛЕННЯ: Додаємо errorMessage = null, щоб банер зник ОДРАЗУ при початку запиту
+            _uiState.update { it.copy(shareCode = shareCode, isLoading = true, errorMessage = null) }
 
             // Завантажуємо популярні фільми
-            _uiState.update { it.copy(isLoading = true) }
             when (val result = movieRepository.getPopularMovies(20)) {
                 is ApiResult.Success -> {
                     _uiState.update {
                         it.copy(
                             popularMovies = result.data,
                             isLoading     = false
+                            // errorMessage вже null завдяки рядку вище
                         )
                     }
                 }
@@ -62,5 +64,13 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun refresh() = loadData()
+    fun refresh() {
+        // 1. Примусово вбиваємо помилку одразу, до запуску мережі
+        _uiState.update { it.copy(errorMessage = null, isLoading = true) }
+
+        // 2. Тепер запускаємо завантаження
+        loadData()
+    }
+
+    fun retryIfError() { if (_uiState.value.errorMessage != null) loadData() }
 }

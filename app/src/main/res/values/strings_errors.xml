@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Phase 3B: повідомлення про помилки -->
+
+    <string name="error_network">Немає з\'єднання з сервером. Перевірте інтернет або підключення до мережі</string>
+    <string name="error_unauthorized">Сесія завершилась. Будь ласка, увійдіть знову</string>
+    <string name="error_forbidden">Недостатньо прав для цієї дії</string>
+    <string name="error_not_found">Не знайдено. Можливо, об\'єкт видалено або змінено</string>
+    <string name="error_bad_request">Некоректні дані запиту. Перевірте введену інформацію</string>
+    <string name="error_server">Помилка сервера. Спробуйте трохи пізніше</string>
+    <string name="error_conflict">Конфлікт даних. Можливо, цей запис вже існує</string>
+    <string name="error_unknown">Виникла невідома помилка. Спробуйте ще раз</string>
+
+</resources>
